@@ -14,6 +14,7 @@
       --muted: #64748b;
       --border: #e2e8f0;
       --accent: #0f766e;
+      --accent-bg: #f0fdfa;
       --danger: #dc2626;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -22,7 +23,7 @@
       font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
       background: var(--bg);
       color: var(--text);
-      padding-bottom: 40px;
+      padding-bottom: 48px;
     }
     header {
       background: var(--text);
@@ -152,6 +153,19 @@
     }
     .btn-primary:active { background: var(--primary-dark); }
 
+    .btn-accent {
+      padding: 10px 14px;
+      border: none;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 0.9rem;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-accent:active { opacity: 0.85; }
+
     /* 配合リスト */
     .list-header {
       display: flex;
@@ -192,18 +206,84 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
       font-weight: 800;
+    }
+    .total-actions { display: flex; gap: 6px; }
+    .copy-btn {
+      background: #eff6ff;
+      color: var(--primary);
+      border: 1px solid #bfdbfe;
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .copy-btn.copied {
+      background: #dcfce7;
+      color: #15803d;
+      border-color: #86efac;
     }
     .clear-btn {
       background: #fee2e2;
       color: var(--danger);
       border: none;
-      padding: 6px 12px;
+      padding: 7px 12px;
       border-radius: 8px;
-      font-size: 0.8rem;
+      font-size: 0.82rem;
       font-weight: 700;
       cursor: pointer;
     }
+
+    /* レシピ保存バー */
+    .save-recipe-bar {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      gap: 8px;
+    }
+    .save-recipe-bar input { padding: 10px; font-size: 0.92rem; }
+
+    /* マイレシピ一覧 */
+    .recipe-list { list-style: none; padding: 0; margin: 0; }
+    .recipe-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .recipe-item:last-child { border-bottom: none; }
+    .recipe-info { flex: 1; min-width: 0; }
+    .recipe-title {
+      font-weight: 700;
+      font-size: 0.98rem;
+      margin-bottom: 3px;
+      word-break: break-all;
+    }
+    .recipe-meta {
+      font-size: 0.78rem;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .recipe-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .load-btn {
+      background: var(--accent-bg);
+      color: var(--accent);
+      border: 1px solid #99f6e4;
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .load-btn:active { background: #ccfbf1; }
 
     /* カスタム追加 */
     details summary {
@@ -273,7 +353,7 @@
   </div>
 
   <!-- 配合リストカード -->
-  <div class="card">
+  <div class="card" id="memoCard">
     <div class="list-header">
       <h2>📝 配合リスト</h2>
       <div class="scale-box">
@@ -285,8 +365,25 @@
     <ul class="memo-list" id="memoList"></ul>
     <div class="total-bar">
       <span id="totalGrams">合計: 0.0 g</span>
-      <button class="clear-btn" id="clearMemoBtn">リスト全消去</button>
+      <div class="total-actions">
+        <button class="copy-btn" id="copyMemoBtn">📋 コピー</button>
+        <button class="clear-btn" id="clearMemoBtn">全消去</button>
+      </div>
     </div>
+
+    <!-- マイレシピ保存 -->
+    <div class="save-recipe-bar">
+      <input type="text" id="recipeNameInput" placeholder="レシピ名を入力（例：照り焼きダレ）">
+      <button class="btn-accent" id="saveRecipeBtn">保存</button>
+    </div>
+  </div>
+
+  <!-- マイレシピ一覧カード -->
+  <div class="card">
+    <div class="list-header">
+      <h2>📚 マイレシピ (<span id="recipeCount">0</span>件)</h2>
+    </div>
+    <ul class="recipe-list" id="recipeList"></ul>
   </div>
 
   <!-- オリジナル調味料追加 -->
@@ -305,7 +402,6 @@
 </div>
 
 <script>
-  // 基本データ（gPerTbsp = 大さじ1(15ml)あたりのg数）
   const defaultSeasonings = [
     { name: "水", yomi: "みず", cat: "liquid", gPerTbsp: 15 },
     { name: "醤油（濃口・薄口）", yomi: "しょうゆ", cat: "liquid", gPerTbsp: 18 },
@@ -339,8 +435,9 @@
   // 状態管理
   let customSeasonings = JSON.parse(localStorage.getItem('customSeasonings') || '[]');
   let memos = JSON.parse(localStorage.getItem('seasoningMemos') || '[]');
+  let savedRecipes = JSON.parse(localStorage.getItem('savedRecipes') || '[]');
   let currentCat = 'all';
-  let currentUnit = 'tbsp'; // tbsp(15ml), tsp(5ml), ml(1ml), cup(200ml)
+  let currentUnit = 'tbsp';
 
   const unitMap = {
     tbsp: { label: '大さじ', ml: 15 },
@@ -359,6 +456,16 @@
   const memoList = document.getElementById('memoList');
   const scaleInput = document.getElementById('scaleInput');
   const totalGramsEl = document.getElementById('totalGrams');
+  const copyMemoBtn = document.getElementById('copyMemoBtn');
+  const recipeNameInput = document.getElementById('recipeNameInput');
+  const recipeList = document.getElementById('recipeList');
+  const recipeCount = document.getElementById('recipeCount');
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, s => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[s]));
+  }
 
   function getAllSeasonings() {
     return [...customSeasonings, ...defaultSeasonings];
@@ -379,7 +486,7 @@
       seasoningSelect.appendChild(opt);
       return;
     }
-    list.forEach((item, idx) => {
+    list.forEach(item => {
       const opt = document.createElement('option');
       opt.value = item.name;
       opt.textContent = `${item.name}（大さじ1 = ${item.gPerTbsp}g）`;
@@ -421,12 +528,12 @@
         li.className = 'memo-item';
         li.innerHTML = `
           <div>
-            <div class="memo-name">${m.name}</div>
-            <div class="memo-orig">元: ${m.unitLabel} ${m.amount} (${m.grams.toFixed(1)}g)</div>
+            <div class="memo-name">${escapeHtml(m.name)}</div>
+            <div class="memo-orig">元: ${escapeHtml(m.unitLabel)} ${m.amount} (${m.grams.toFixed(1)}g)</div>
           </div>
           <div class="memo-right">
             <span class="memo-g">${scaledG.toFixed(1)} g</span>
-            <button class="del-btn" data-idx="${index}">✕</button>
+            <button class="del-btn" data-idx="${index}" aria-label="削除">✕</button>
           </div>
         `;
         memoList.appendChild(li);
@@ -436,11 +543,84 @@
     localStorage.setItem('seasoningMemos', JSON.stringify(memos));
   }
 
+  function renderRecipes() {
+    recipeCount.textContent = savedRecipes.length;
+    recipeList.innerHTML = '';
+
+    if (savedRecipes.length === 0) {
+      recipeList.innerHTML = '<li style="color:#94a3b8; font-size:0.85rem; text-align:center; padding:12px 0;">保存されたマイレシピはまだありません</li>';
+      return;
+    }
+
+    savedRecipes.forEach((rec, index) => {
+      const totalG = rec.items.reduce((sum, item) => sum + item.grams, 0);
+      const summary = rec.items.map(i => i.name.split('（')[0]).join('・');
+      const li = document.createElement('li');
+      li.className = 'recipe-item';
+      li.innerHTML = `
+        <div class="recipe-info">
+          <div class="recipe-title">${escapeHtml(rec.title)}</div>
+          <div class="recipe-meta">${rec.items.length}品 / 合計 ${totalG.toFixed(1)}g（${escapeHtml(summary)}）</div>
+        </div>
+        <div class="recipe-actions">
+          <button class="load-btn" data-idx="${index}">開く</button>
+          <button class="del-btn" data-rec-idx="${index}" aria-label="削除">✕</button>
+        </div>
+      `;
+      recipeList.appendChild(li);
+    });
+  }
+
+  // テキストコピー機能
+  async function copyMemoText() {
+    if (memos.length === 0) {
+      alert('コピーする調味料が配合リストにありません。');
+      return;
+    }
+    const scale = parseFloat(scaleInput.value) || 1;
+    const title = recipeNameInput.value.trim() || '配合リスト';
+    const scaleLabel = scale !== 1 ? `（${scale}倍）` : '';
+
+    let total = 0;
+    const lines = [`【${title}】${scaleLabel}`];
+    memos.forEach(m => {
+      const scaledG = m.grams * scale;
+      total += scaledG;
+      lines.push(`・${m.name}：${scaledG.toFixed(1)}g`);
+    });
+    lines.push(`合計：${total.toFixed(1)}g`);
+    const text = lines.join('\n');
+
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      copyMemoBtn.textContent = '✅ コピー完了';
+      copyMemoBtn.classList.add('copied');
+      setTimeout(() => {
+        copyMemoBtn.textContent = '📋 コピー';
+        copyMemoBtn.classList.remove('copied');
+      }, 2000);
+    } catch (err) {
+      alert('コピーに失敗しました。ブラウザの設定を確認してください。');
+    }
+  }
+
   // イベント設定
   searchInput.addEventListener('input', renderSelect);
   seasoningSelect.addEventListener('change', calculate);
   amountInput.addEventListener('input', calculate);
   scaleInput.addEventListener('input', renderMemos);
+  copyMemoBtn.addEventListener('click', copyMemoText);
 
   document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -491,10 +671,64 @@
   document.getElementById('clearMemoBtn').addEventListener('click', () => {
     if (memos.length > 0 && confirm('配合リストをすべて消去しますか？')) {
       memos = [];
+      recipeNameInput.value = '';
       renderMemos();
     }
   });
 
+  // マイレシピ保存
+  document.getElementById('saveRecipeBtn').addEventListener('click', () => {
+    const title = recipeNameInput.value.trim();
+    if (memos.length === 0) {
+      alert('配合リストに調味料を追加してから保存してください。');
+      return;
+    }
+    if (!title) {
+      alert('レシピ名を入力してください。');
+      recipeNameInput.focus();
+      return;
+    }
+
+    const existingIdx = savedRecipes.findIndex(r => r.title === title);
+    const itemsCopy = memos.map(m => ({ ...m }));
+
+    if (existingIdx !== -1) {
+      if (!confirm(`「${title}」はすでに存在します。上書き保存しますか？`)) return;
+      savedRecipes[existingIdx].items = itemsCopy;
+    } else {
+      savedRecipes.unshift({ title, items: itemsCopy });
+    }
+
+    localStorage.setItem('savedRecipes', JSON.stringify(savedRecipes));
+    renderRecipes();
+    alert(`「${title}」をマイレシピに保存しました！`);
+  });
+
+  // マイレシピ読み込み・削除
+  recipeList.addEventListener('click', (e) => {
+    if (e.target.classList.contains('load-btn')) {
+      const rec = savedRecipes[e.target.dataset.idx];
+      if (!rec) return;
+      if (memos.length > 0 && !confirm(`現在の配合リストを「${rec.title}」に置き換えますか？`)) {
+        return;
+      }
+      memos = rec.items.map(m => ({ ...m }));
+      recipeNameInput.value = rec.title;
+      scaleInput.value = 1;
+      renderMemos();
+      document.getElementById('memoCard').scrollIntoView({ behavior: 'smooth' });
+    } else if (e.target.classList.contains('del-btn')) {
+      const idx = e.target.dataset.recIdx;
+      const rec = savedRecipes[idx];
+      if (rec && confirm(`マイレシピ「${rec.title}」を削除しますか？`)) {
+        savedRecipes.splice(idx, 1);
+        localStorage.setItem('savedRecipes', JSON.stringify(savedRecipes));
+        renderRecipes();
+      }
+    }
+  });
+
+  // オリジナル調味料登録
   document.getElementById('saveCustomBtn').addEventListener('click', () => {
     const name = document.getElementById('customName').value.trim();
     const tbsp = parseFloat(document.getElementById('customTbsp').value);
@@ -513,6 +747,7 @@
   // 初期化
   renderSelect();
   renderMemos();
+  renderRecipes();
 </script>
 </body>
 </html>
