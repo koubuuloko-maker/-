@@ -4,6 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>調味料グラム換算アプリ</title>
+  <!-- PDF読み取り用ライブラリ（無料CDN） -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <style>
     :root {
       --bg: #f4f6f8;
@@ -47,7 +49,7 @@
       border: 1px solid var(--border);
     }
     label { display: block; font-size: 0.85rem; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
-    input[type="text"], input[type="number"], select {
+    input[type="text"], input[type="number"], select, textarea {
       width: 100%;
       padding: 12px;
       font-size: 1rem;
@@ -56,8 +58,39 @@
       background: #fff;
       color: var(--text);
       outline: none;
+      font-family: inherit;
     }
-    input:focus, select:focus { border-color: var(--primary); }
+    input:focus, select:focus, textarea:focus { border-color: var(--primary); }
+
+    /* PDF読み込みエリア */
+    .pdf-upload-box {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .file-label {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 14px;
+      border: 2px dashed #93c5fd;
+      border-radius: 12px;
+      background: #eff6ff;
+      color: var(--primary);
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+      text-align: center;
+    }
+    .file-label:active { background: #dbeafe; }
+    .pdf-status {
+      font-size: 0.82rem;
+      color: var(--muted);
+      min-height: 1.2em;
+    }
+    .pdf-status.ok { color: var(--accent); font-weight: 700; }
+    .pdf-status.err { color: var(--danger); font-weight: 700; }
 
     /* カテゴリタブ */
     .tabs {
@@ -285,9 +318,9 @@
     }
     .load-btn:active { background: #ccfbf1; }
 
-    /* カスタム追加 */
+    /* カスタム追加・折りたたみ */
     details summary {
-      font-size: 0.9rem;
+      font-size: 0.92rem;
       font-weight: 700;
       color: var(--primary);
       cursor: pointer;
@@ -304,6 +337,22 @@
 </header>
 
 <div class="container">
+  <!-- PDF・テキスト一括読み込みカード -->
+  <div class="card">
+    <details open>
+      <summary>📄 レシピPDF・テキストから一括読み込み</summary>
+      <div class="pdf-upload-box" style="margin-top: 10px;">
+        <label class="file-label" for="pdfInput">
+          📂 レシピのPDFファイルを選択
+        </label>
+        <input type="file" id="pdfInput" accept="application/pdf" style="display:none;">
+        <div id="pdfStatus" class="pdf-status">※文字データのあるPDFに対応。読み取り後、下の配合リストに自動追加されます。</div>
+        <textarea id="recipeTextArea" rows="3" placeholder="または、ここにレシピの材料テキストを貼り付けて「テキストを解析」を押してください（例：醤油 大さじ2、砂糖 小さじ1/2）"></textarea>
+        <button class="btn-accent" id="parseTextBtn" style="width:100%;">✨ テキストを解析して配合リストへ追加</button>
+      </div>
+    </details>
+  </div>
+
   <!-- 換算カード -->
   <div class="card">
     <label for="searchInput">調味料を探す</label>
@@ -402,34 +451,40 @@
 </div>
 
 <script>
+  // PDF.js ワーカー設定
+  if (window.pdfjsLib) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  }
+
+  // 基本データ（keywords = PDF・テキスト解析時の検索ワード）
   const defaultSeasonings = [
-    { name: "水", yomi: "みず", cat: "liquid", gPerTbsp: 15 },
-    { name: "醤油（濃口・薄口）", yomi: "しょうゆ", cat: "liquid", gPerTbsp: 18 },
-    { name: "みりん", yomi: "みりん", cat: "liquid", gPerTbsp: 18 },
-    { name: "料理酒・日本酒", yomi: "さけ りょうりしゅ", cat: "liquid", gPerTbsp: 15 },
-    { name: "酢（米酢・穀物酢）", yomi: "す", cat: "liquid", gPerTbsp: 15 },
-    { name: "めんつゆ", yomi: "めんつゆ", cat: "liquid", gPerTbsp: 18 },
-    { name: "ポン酢", yomi: "ぽんず", cat: "liquid", gPerTbsp: 15 },
-    { name: "ナンプラー・魚醤", yomi: "なんぷらー ぎょしょう", cat: "liquid", gPerTbsp: 18 },
-    { name: "砂糖（上白糖・三温糖）", yomi: "さとう じょうはくとう", cat: "powder", gPerTbsp: 9 },
-    { name: "グラニュー糖", yomi: "ぐらにゅーとう さとう", cat: "powder", gPerTbsp: 12 },
-    { name: "塩（食塩・精製塩）", yomi: "しお", cat: "powder", gPerTbsp: 18 },
-    { name: "塩（粗塩）", yomi: "あらじお しお", cat: "powder", gPerTbsp: 15 },
-    { name: "小麦粉（薄力粉・強力粉）", yomi: "こむぎこ はくりきこ きょうりきこ", cat: "powder", gPerTbsp: 9 },
-    { name: "片栗粉", yomi: "かたくりこ", cat: "powder", gPerTbsp: 9 },
-    { name: "パン粉（乾燥）", yomi: "ぱんこ", cat: "powder", gPerTbsp: 3 },
-    { name: "顆粒だしの素・鶏ガラ", yomi: "だし とりがら", cat: "powder", gPerTbsp: 9 },
-    { name: "味噌", yomi: "みそ", cat: "paste", gPerTbsp: 18 },
-    { name: "ケチャップ", yomi: "けちゃっぷ", cat: "paste", gPerTbsp: 15 },
-    { name: "マヨネーズ", yomi: "まよねーず", cat: "paste", gPerTbsp: 12 },
-    { name: "ウスター・中濃ソース", yomi: "そーす", cat: "paste", gPerTbsp: 18 },
-    { name: "オイスターソース", yomi: "おいすたーそーす", cat: "paste", gPerTbsp: 18 },
-    { name: "豆板醤・コチュジャン", yomi: "とうばんじゃん こちゅじゃん", cat: "paste", gPerTbsp: 18 },
-    { name: "はちみつ", yomi: "はちみつ", cat: "paste", gPerTbsp: 21 },
-    { name: "サラダ油・ごま油・オリーブ油", yomi: "あぶら ごまあぶら おりーぶ", cat: "oil", gPerTbsp: 12 },
-    { name: "バター", yomi: "ばたー", cat: "oil", gPerTbsp: 12 },
-    { name: "牛乳", yomi: "ぎゅうにゅう", cat: "oil", gPerTbsp: 15 },
-    { name: "生クリーム", yomi: "なまくりーむ", cat: "oil", gPerTbsp: 15 }
+    { name: "醤油（濃口・薄口）", yomi: "しょうゆ", keywords: ["濃口醤油", "薄口醤油", "うすくち醤油", "こいくち醤油", "醤油", "しょうゆ", "しょう油", "正油"], cat: "liquid", gPerTbsp: 18 },
+    { name: "みりん", yomi: "みりん", keywords: ["本みりん", "みりん", "味醂", "ミリン"], cat: "liquid", gPerTbsp: 18 },
+    { name: "料理酒・日本酒", yomi: "さけ りょうりしゅ", keywords: ["料理酒", "日本酒", "清酒", "酒"], cat: "liquid", gPerTbsp: 15 },
+    { name: "酢（米酢・穀物酢）", yomi: "す", keywords: ["米酢", "穀物酢", "黒酢", "りんご酢", "かんたん酢", "酢"], cat: "liquid", gPerTbsp: 15 },
+    { name: "めんつゆ", yomi: "めんつゆ", keywords: ["めんつゆ", "麺つゆ", "メンツユ"], cat: "liquid", gPerTbsp: 18 },
+    { name: "ポン酢", yomi: "ぽんず", keywords: ["ポン酢", "ぽん酢", "ぽんず"], cat: "liquid", gPerTbsp: 15 },
+    { name: "ナンプラー・魚醤", yomi: "なんぷらー ぎょしょう", keywords: ["ナンプラー", "魚醤", "いしる", "しょっつる"], cat: "liquid", gPerTbsp: 18 },
+    { name: "水", yomi: "みず", keywords: ["だし汁", "出汁", "ぬるま湯", "お湯", "熱湯", "水"], cat: "liquid", gPerTbsp: 15 },
+    { name: "グラニュー糖", yomi: "ぐらにゅーとう さとう", keywords: ["グラニュー糖"], cat: "powder", gPerTbsp: 12 },
+    { name: "砂糖（上白糖・三温糖）", yomi: "さとう じょうはくとう", keywords: ["上白糖", "三温糖", "きび砂糖", "黒砂糖", "砂糖", "さとう"], cat: "powder", gPerTbsp: 9 },
+    { name: "塩（粗塩）", yomi: "あらじお しお", keywords: ["粗塩", "あら塩", "天然塩"], cat: "powder", gPerTbsp: 15 },
+    { name: "塩（食塩・精製塩）", yomi: "しお", keywords: ["食塩", "塩", "しお"], cat: "powder", gPerTbsp: 18 },
+    { name: "小麦粉（薄力粉・強力粉）", yomi: "こむぎこ はくりきこ きょうりきこ", keywords: ["薄力粉", "強力粉", "中力粉", "小麦粉"], cat: "powder", gPerTbsp: 9 },
+    { name: "片栗粉", yomi: "かたくりこ", keywords: ["片栗粉", "かたくり粉"], cat: "powder", gPerTbsp: 9 },
+    { name: "パン粉（乾燥）", yomi: "ぱんこ", keywords: ["パン粉", "ぱん粉"], cat: "powder", gPerTbsp: 3 },
+    { name: "顆粒だしの素・鶏ガラ", yomi: "だし とりがら", keywords: ["鶏ガラスープの素", "鶏がらスープの素", "鶏ガラ", "コンソメ", "和風だし", "だしの素", "顆粒だし", "ほんだし"], cat: "powder", gPerTbsp: 9 },
+    { name: "オイスターソース", yomi: "おいすたーそーす", keywords: ["オイスターソース"], cat: "paste", gPerTbsp: 18 },
+    { name: "ウスター・中濃ソース", yomi: "そーす", keywords: ["ウスターソース", "中濃ソース", "とんかつソース", "お好みソース"], cat: "paste", gPerTbsp: 18 },
+    { name: "味噌", yomi: "みそ", keywords: ["合わせ味噌", "赤味噌", "白味噌", "味噌", "みそ", "ミソ"], cat: "paste", gPerTbsp: 18 },
+    { name: "ケチャップ", yomi: "けちゃっぷ", keywords: ["トマトケチャップ", "ケチャップ"], cat: "paste", gPerTbsp: 15 },
+    { name: "マヨネーズ", yomi: "まよねーず", keywords: ["マヨネーズ"], cat: "paste", gPerTbsp: 12 },
+    { name: "豆板醤・コチュジャン", yomi: "とうばんじゃん こちゅじゃん", keywords: ["豆板醤", "コチュジャン", "甜麺醤", "テンメンジャン"], cat: "paste", gPerTbsp: 18 },
+    { name: "はちみつ", yomi: "はちみつ", keywords: ["はちみつ", "蜂蜜", "ハチミツ"], cat: "paste", gPerTbsp: 21 },
+    { name: "サラダ油・ごま油・オリーブ油", yomi: "あぶら ごまあぶら おりーぶ", keywords: ["サラダ油", "ごま油", "胡麻油", "オリーブオイル", "オリーブ油", "米油", "植物油"], cat: "oil", gPerTbsp: 12 },
+    { name: "バター", yomi: "ばたー", keywords: ["無塩バター", "有塩バター", "バター"], cat: "oil", gPerTbsp: 12 },
+    { name: "牛乳", yomi: "ぎゅうにゅう", keywords: ["牛乳", "ミルク"], cat: "oil", gPerTbsp: 15 },
+    { name: "生クリーム", yomi: "なまくりーむ", keywords: ["生クリーム"], cat: "oil", gPerTbsp: 15 }
   ];
 
   // 状態管理
@@ -447,6 +502,10 @@
   };
 
   // DOM要素
+  const pdfInput = document.getElementById('pdfInput');
+  const pdfStatus = document.getElementById('pdfStatus');
+  const recipeTextArea = document.getElementById('recipeTextArea');
+  const parseTextBtn = document.getElementById('parseTextBtn');
   const searchInput = document.getElementById('searchInput');
   const seasoningSelect = document.getElementById('seasoningSelect');
   const amountInput = document.getElementById('amountInput');
@@ -570,6 +629,181 @@
       recipeList.appendChild(li);
     });
   }
+
+  // 数値パース（分数・全角対応）
+  function parseNumberStr(str) {
+    if (!str) return NaN;
+    let s = str.replace(/[０-９．／]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+               .replace(/½/g, '1/2').replace(/⅓/g, '1/3').replace(/¼/g, '1/4')
+               .replace(/⅔/g, '2/3').replace(/¾/g, '3/4').trim();
+    if (s.includes('/')) {
+      const parts = s.split('/');
+      if (parts.length === 2 && parseFloat(parts[1]) !== 0) {
+        return parseFloat(parts[0]) / parseFloat(parts[1]);
+      }
+    }
+    return parseFloat(s);
+  }
+
+  // テキストから調味料と分量を自動解析
+  function parseRecipeText(rawText) {
+    const normalized = rawText
+      .replace(/[０-９ａ-ｚＡ-Ｚ．／]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+      .replace(/½/g, '1/2').replace(/⅓/g, '1/3').replace(/¼/g, '1/4')
+      .replace(/[、，]/g, '\n');
+
+    const lines = normalized.split(/\r?\n/);
+    const allItems = getAllSeasonings();
+    const found = [];
+
+    lines.forEach(line => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+
+      // 登録済み調味料に一致するかチェック
+      let matchedItem = null;
+      for (const item of allItems) {
+        const kws = item.keywords ? item.keywords : [item.name];
+        if (kws.some(kw => trimmed.includes(kw))) {
+          matchedItem = item;
+          break;
+        }
+      }
+      if (!matchedItem) return;
+
+      // 単位と数値を抽出
+      let unitKey = null;
+      let unitLabel = '';
+      let amount = NaN;
+      let grams = 0;
+
+      // パターン1: 大さじ2 / 小さじ1/2 / カップ1.5
+      const m1 = trimmed.match(/(大さじ|小さじ|大|小|カップ)\s*([0-9]+(?:\.[0-9]+)?(?:\/[0-9]+)?)/);
+      // パターン2: 50ml / 100cc / 20g / 1カップ
+      const m2 = trimmed.match(/([0-9]+(?:\.[0-9]+)?(?:\/[0-9]+)?)\s*(ml|mL|ML|cc|CC|g|ｇ|グラム|カップ)/);
+
+      if (m1) {
+        const u = m1[1];
+        amount = parseNumberStr(m1[2]);
+        if (u === '大さじ' || u === '大') { unitKey = 'tbsp'; unitLabel = '大さじ'; }
+        else if (u === '小さじ' || u === '小') { unitKey = 'tsp'; unitLabel = '小さじ'; }
+        else if (u === 'カップ') { unitKey = 'cup'; unitLabel = 'カップ'; }
+        grams = (amount * unitMap[unitKey].ml) * (matchedItem.gPerTbsp / 15);
+      } else if (m2) {
+        amount = parseNumberStr(m2[1]);
+        const u = m2[2].toLowerCase();
+        if (u === 'ml' || u === 'cc') {
+          unitKey = 'ml'; unitLabel = 'ml';
+          grams = amount * (matchedItem.gPerTbsp / 15);
+        } else if (u === 'カップ') {
+          unitKey = 'cup'; unitLabel = 'カップ';
+          grams = (amount * 200) * (matchedItem.gPerTbsp / 15);
+        } else if (u === 'g' || u === 'ｇ' || u === 'グラム') {
+          unitLabel = 'g';
+          grams = amount;
+        }
+      }
+
+      if (!isNaN(amount) && amount > 0 && grams > 0) {
+        found.push({
+          name: matchedItem.name,
+          unitLabel: unitLabel,
+          amount: Math.round(amount * 100) / 100,
+          grams: grams
+        });
+      }
+    });
+
+    return found;
+  }
+
+  // PDFファイル選択イベント
+  pdfInput.addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    if (!window.pdfjsLib) {
+      pdfStatus.textContent = 'PDF読み取り機能の読み込みに失敗しました（ネット接続を確認してください）。';
+      pdfStatus.className = 'pdf-status err';
+      return;
+    }
+
+    pdfStatus.textContent = `「${file.name}」を読み取り中...`;
+    pdfStatus.className = 'pdf-status';
+
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      let fullText = '';
+
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const content = await page.getTextContent();
+        let lastY = null;
+        let pageText = '';
+        content.items.forEach(item => {
+          if (lastY !== null && Math.abs(item.transform[5] - lastY) > 6) {
+            pageText += '\n';
+          } else if (pageText) {
+            pageText += ' ';
+          }
+          pageText += item.str;
+          lastY = item.transform[5];
+        });
+        fullText += pageText + '\n';
+      }
+
+      recipeTextArea.value = fullText.trim();
+
+      if (!fullText.trim()) {
+        pdfStatus.textContent = '文字が見つかりませんでした（スキャン画像PDFの可能性があります）。';
+        pdfStatus.className = 'pdf-status err';
+        return;
+      }
+
+      const extracted = parseRecipeText(fullText);
+      const baseTitle = file.name.replace(/\.pdf$/i, '');
+      if (!recipeNameInput.value.trim()) {
+        recipeNameInput.value = baseTitle;
+      }
+
+      if (extracted.length > 0) {
+        memos = [...memos, ...extracted];
+        renderMemos();
+        pdfStatus.textContent = `✅ ${extracted.length}件の調味料を読み取り、配合リストに追加しました！`;
+        pdfStatus.className = 'pdf-status ok';
+        document.getElementById('memoCard').scrollIntoView({ behavior: 'smooth' });
+      } else {
+        pdfStatus.textContent = 'PDFの文字は取得できましたが、調味料の分量が見つかりませんでした。下の枠で手動修正して再解析できます。';
+        pdfStatus.className = 'pdf-status err';
+      }
+    } catch (err) {
+      pdfStatus.textContent = 'PDFの読み取りに失敗しました。別のPDFでお試しください。';
+      pdfStatus.className = 'pdf-status err';
+    } finally {
+      pdfInput.value = '';
+    }
+  });
+
+  // テキスト手動解析ボタン
+  parseTextBtn.addEventListener('click', () => {
+    const text = recipeTextArea.value.trim();
+    if (!text) {
+      alert('解析するレシピのテキストを入力または貼り付けてください。');
+      return;
+    }
+    const extracted = parseRecipeText(text);
+    if (extracted.length > 0) {
+      memos = [...memos, ...extracted];
+      renderMemos();
+      pdfStatus.textContent = `✅ ${extracted.length}件の調味料を配合リストに追加しました！`;
+      pdfStatus.className = 'pdf-status ok';
+      document.getElementById('memoCard').scrollIntoView({ behavior: 'smooth' });
+    } else {
+      pdfStatus.textContent = '調味料と分量（例：醤油 大さじ2）が見つかりませんでした。';
+      pdfStatus.className = 'pdf-status err';
+    }
+  });
 
   // テキストコピー機能
   async function copyMemoText() {
@@ -736,7 +970,7 @@
       alert('調味料名と大さじ1の重さ(g)を入力してください');
       return;
     }
-    customSeasonings.unshift({ name, yomi: name, cat: 'custom', gPerTbsp: tbsp });
+    customSeasonings.unshift({ name, yomi: name, keywords: [name], cat: 'custom', gPerTbsp: tbsp });
     localStorage.setItem('customSeasonings', JSON.stringify(customSeasonings));
     document.getElementById('customName').value = '';
     document.getElementById('customTbsp').value = '';
